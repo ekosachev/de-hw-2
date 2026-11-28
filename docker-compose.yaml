@@ -338,11 +338,57 @@ services:
     networks:
       - data-network
 
+  spark:
+    image: apache/spark:3.5.8
+    container_name: spark
+    restart: unless-stopped
+
+    depends_on:
+      - kafka
+      - kafka-connect
+      - lakekeeper
+
+    entrypoint: ["/bin/bash", "-lc"]
+    command: ["sleep infinity"]
+
+    environment:
+      SPARK_LOCAL_IP: spark
+      HOME: /tmp
+
+    volumes:
+      - ./spark/jobs:/opt/spark/jobs
+      - ./spark/checkpoints:/checkpoints
+      - ./spark/jars:/opt/spark/custom-jars:ro
+
+    working_dir: /opt/spark/work-dir
+
+    networks:
+      - data-network
+
+  trino:
+    image: trinodb/trino:481
+    container_name: trino
+    restart: unless-stopped
+
+    depends_on:
+      lakekeeper-init:
+        condition: service_completed_successfully
+
+    ports:
+      - "8080:8080"
+
+    volumes:
+      - ./trino/catalog:/etc/trino/catalog:ro
+
+    networks:
+      - data-network
+
 volumes:
   source-db-data:
   kafka-data:
   silo-data:
   catalog-db-data:
+  spark-ivy-cache:
 
 networks:
   data-network:
