@@ -383,12 +383,88 @@ services:
     networks:
       - data-network
 
+  postgres-superset:
+    image: postgres:17
+    container_name: postgres-superset
+    environment:
+      POSTGRES_DB: superset
+      POSTGRES_USER: superset
+      POSTGRES_PASSWORD: superset
+    ports:
+      - "5433:5432"
+    volumes:
+      - superset-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U superset -d superset"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+    networks:
+      - data-network
+
+    
+  superset-init:
+    build:
+      context: ./superset
+    container_name: superset-init
+
+    depends_on:
+      postgres-superset:
+        condition: service_healthy
+      trino:
+        condition: service_started
+
+    environment:
+      SUPERSET_CONFIG_PATH: /app/pythonpath/superset_config.py
+      SQLALCHEMY_DATABASE_URI: postgresql+psycopg2://superset:superset@postgres-superset:5432/superset
+
+    volumes:
+      - ./superset/superset_config.py:/app/pythonpath/superset_config.py:ro
+      - ./superset/exports:/exports:ro
+      - ./superset/superset-init.sh:/superset-init.sh:ro
+
+    entrypoint: ["/bin/sh", "/superset-init.sh"]
+
+    networks:
+      - data-network
+  
+  superset:
+    build:
+      context: ./superset
+    container_name: superset
+
+    depends_on:
+      postgres-superset:
+        condition: service_healthy
+      trino:
+        condition: service_started
+        
+    environment:
+      SUPERSET_CONFIG_PATH: /app/pythonpath/superset_config.py
+      SQLALCHEMY_DATABASE_URI: postgresql+psycopg2://superset:superset@postgres-superset:5432/superset
+
+    volumes:
+      - ./superset/superset_config.py:/app/pythonpath/superset_config.py:ro
+
+    ports:
+      - "8088:8088"
+
+    command:
+      - /bin/sh
+      - -c
+      - |
+        /usr/bin/run-server.sh
+
+    networks:
+      - data-network
+
 volumes:
   source-db-data:
   kafka-data:
   silo-data:
   catalog-db-data:
-  spark-ivy-cache:
+  superset-data:
 
 networks:
   data-network:
