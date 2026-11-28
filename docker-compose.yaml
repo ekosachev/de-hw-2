@@ -1,0 +1,41 @@
+services:
+  postgres-source:
+    image: postgres:17
+    container_name: postgres-source
+    restart: unless-stopped
+
+    environment:
+      POSTGES_DB: operational
+      POSTGRES_USER: app
+      POSTGRES_PASSWORD: postgres
+
+    command:
+      - postgres
+      - -c
+      - wal_level=logical
+      - -c
+      - max_wal_senders=10
+      - -c
+      - max_replication_slots=10
+
+    ports:
+      - "5432:5432"
+
+    volumes:
+      - source-db-data:/var/lib/postgresql/data
+
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U app -d operational"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+    networks:
+      - data-network
+
+volumes:
+  source-db-data:
+
+networks:
+  data-network:
+    driver: bridge
