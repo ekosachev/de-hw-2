@@ -146,9 +146,203 @@ services:
     networks:
       - data-network
 
+  silo:
+    image: docker.io/pgsty/silo:RELEASE.2026-11-12T00-00-00Z
+    container_name: silo
+    restart: unless-stopped
+
+    command:
+      - server
+      - /data
+      - --console-address
+      - ":9001"
+
+    environment:
+      MINIO_ROOT_USER: silo-admin
+      MINIO_ROOT_PASSWORD: silo-secret-password
+
+    ports:
+      - "9000:9000"
+      - "9001:9001"
+
+    volumes:
+      - silo-data:/data
+
+    healthcheck:
+      test: ["CMD", "silo", "healthcheck", "ready"]
+      interval: 10s
+      timeout: 10s
+      retries: 10
+
+    networks:
+      - data-network
+
+  silo-init:
+    image: docker.io/pgsty/silo:RELEASE.2026-11-12T00-00-00Z
+    container_name: silo-init
+
+    depends_on:
+      silo:
+        condition: service_healthy
+
+    entrypoint: ["/bin/sh", "-c"]
+
+    command:
+      - |
+        mcli alias set local http://silo:9000 \
+          "$${MINIO_ROOT_USER}" "$${MINIO_ROOT_PASSWORD}"
+
+        mcli mb --ignore-existing local/lakehouse
+
+        echo "Silo bucket initialized"
+
+    environment:
+      MINIO_ROOT_USER: silo-admin
+      MINIO_ROOT_PASSWORD: silo-secret-password
+
+    restart: "no"
+
+    networks:
+      - data-network
+
+  postgres-catalog:
+    image: postgres:17
+    container_name: postgres-catalog
+    restart: unless-stopped
+
+    environment:
+      POSTGRES_DB: lakekeeper
+      POSTGRES_USER: lakekeeper
+      POSTGRES_PASSWORD: postgres
+
+    volumes:
+      - catalog-db-data:/var/lib/postgresql/data
+
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U lakekeeper -d lakekeeper"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+    networks:
+      - data-network
+      
+  lakekeeper-migrate:
+    image: quay.io/lakekeeper/catalog:latest-main
+    container_name: lakekeeper-migrate
+
+    depends_on:
+      postgres-catalog:
+        condition: service_healthy
+
+    environment:
+      LAKEKEEPER__PG_ENCRYPTION_KEY: change-me-for-prod-pls-123
+      LAKEKEEPER__PG_DATABASE_URL_READ: postgresql://lakekeeper:postgres@postgres-catalog:5432/lakekeeper
+      LAKEKEEPER__PG_DATABASE_URL_WRITE: postgresql://lakekeeper:postgres@postgres-catalog:5432/lakekeeper
+
+    command: ["migrate"]
+    restart: "no"
+
+    networks:
+      - data-network
+
+  lakekeeper:
+    image: quay.io/lakekeeper/catalog:latest-main
+    container_name: lakekeeper
+    restart: unless-stopped
+
+    depends_on:
+      lakekeeper-migrate:
+        condition: service_completed_successfully
+        
+    environment:
+      LAKEKEEPER__PG_ENCRYPTION_KEY: change-me-for-prod-pls-123
+      LAKEKEEPER__PG_DATABASE_URL_READ: postgresql://lakekeeper:postgres@postgres-catalog:5432/lakekeeper
+      LAKEKEEPER__PG_DATABASE_URL_WRITE: postgresql://lakekeeper:postgres@postgres-catalog:5432/lakekeeper
+
+      LAKEKEEPER__AUTHZ_BACKEND: allowall
+      LAKEKEEPER__BASE_URI: http://lakekeeper:8181
+
+
+      RUST_LOG: info
+
+    command: ["serve"]
+
+    ports:
+      - "8181:8181"
+
+    healthcheck:
+      test: ["CMD", "/home/nonroot/lakekeeper", "healthcheck"]
+      interval: 5s
+      timeout: 10s
+      retries: 10
+      start_period: 10s
+
+    networks:
+      - data-network
+
+  lakekeeper-init:
+    image: curlimages/curl:8.12.1
+    container_name: lakekeeper-init
+
+    depends_on:
+      lakekeeper:
+        condition: service_healthy
+      silo-init:
+        condition: service_completed_successfully
+
+    restart: "no"
+
+    entrypoint: ["/bin/sh", "-c"]
+
+    command:
+      - |
+        echo "Bootstrapping Lakekeeper..."
+
+        curl -fsS -X POST \
+          http://lakekeeper:8181/management/v1/bootstrap \
+          -H "Content-Type: application/json" \
+          -d '{"accept-terms-of-use": true}'
+
+        echo "Creating Iceberg warehouse..."
+
+        curl -fsS -X POST \
+          http://lakekeeper:8181/management/v1/warehouse \
+          -H "Content-Type: application/json" \
+          -d '{
+            "warehouse-name": "lab-warehouse",
+            "project-id": "00000000-0000-0000-0000-000000000000",
+            "storage-profile": {
+              "type": "s3",
+              "bucket": "lakehouse",
+              "endpoint": "http://silo:9000",
+              "region": "us-east-1",
+              "path-style-access": true,
+              "flavor": "minio",
+              "sts-enabled": false
+            },
+            "storage-credential": {
+              "type": "s3",
+              "credential-type": "access-key",
+              "aws-access-key-id": "'"$${SILO_ACCESS_KEY}"'",
+              "aws-secret-access-key": "'"$${SILO_SECRET_KEY}"'"
+            }
+          }'
+
+        echo "Lakekeeper initialized"
+
+    environment:
+      SILO_ACCESS_KEY: silo-admin
+      SILO_SECRET_KEY: silo-secret-password
+
+    networks:
+      - data-network
+
 volumes:
   source-db-data:
   kafka-data:
+  silo-data:
+  catalog-db-data:
 
 networks:
   data-network:
