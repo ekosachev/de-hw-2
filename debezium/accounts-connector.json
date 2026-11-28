@@ -1,0 +1,31 @@
+{
+  "name": "accounts-connector",
+  "config": {
+    "connector.class": "io.debezium.connector.postgresql.PostgresConnector",
+
+    "database.hostname": "postgres-source",
+    "database.port": "5432",
+    "database.user": "app",
+    "database.password": "postgres",
+    "database.dbname": "operational",
+
+    "topic.prefix": "db",
+
+    "plugin.name": "pgoutput",
+    "slot.name": "accounts_slot",
+    "publication.name": "accounts_publication",
+    "publication.autocreate.mode": "filtered",
+
+    "table.include.list": "public.accounts",
+
+    "snapshot.mode": "initial",
+
+    "key.converter": "org.apache.kafka.connect.json.JsonConverter",
+    "value.converter": "org.apache.kafka.connect.json.JsonConverter",
+
+    "key.converter.schemas.enable": "false",
+    "value.converter.schemas.enable": "false",
+
+    "provide.transaction.metadata": "true"
+  }
+}

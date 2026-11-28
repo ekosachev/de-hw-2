@@ -5,7 +5,7 @@ services:
     restart: unless-stopped
 
     environment:
-      POSTGES_DB: operational
+      POSTGRES_DB: operational
       POSTGRES_USER: app
       POSTGRES_PASSWORD: postgres
 
@@ -114,6 +114,34 @@ services:
     environment:
       KAFKA_CLUSTERS_0_NAME: local
       KAFKA_CLUSTERS_0_BOOTSTRAPSERVERS: kafka:9092
+
+    networks:
+      - data-network
+
+  data-generator:
+    build:
+      context: ./generator
+      dockerfile: Dockerfile
+
+    container_name: data-generator
+
+    profiles:
+      - tools
+
+    depends_on:
+      postgres-source:
+        condition: service_healthy
+
+    environment:
+      DB_HOST: postgres-source
+      DB_PORT: 5432
+      DB_NAME: operational
+      DB_USER: app
+      DB_PASSWORD: postgres
+
+      GENERATOR_INTERVAL: 5
+
+    restart: "no"
 
     networks:
       - data-network
